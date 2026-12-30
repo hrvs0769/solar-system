@@ -16,13 +16,15 @@ export function initTopbar(ctx){
     b.addEventListener('click', ()=>bus.emit('module.switch',{ moduleId:b.getAttribute('data-mod') }));
   });
 
-  document.getElementById('btn-reset')?.addEventListener('click', ()=>ctx.cameraRig.reset());
+  document.getElementById('btn-reset')?.addEventListener('click', ()=>{ if(ctx.currentId==='orbit-view'&&!ctx.missionActive) ctx.cameraRig.reset(); });
   document.getElementById('btn-fullscreen')?.addEventListener('click', ()=>{
     if(document.fullscreenElement){ document.exitFullscreen(); } else { document.documentElement.requestFullscreen?.(); }
   });
   document.getElementById('btn-quality')?.addEventListener('click', ()=>{
     const idx = (ctx.quality.tierIndex+1) % TIERS.length;
     ctx.quality.setTier(idx);
+    ctx.quality.locked=idx!==0;
+    document.getElementById('btn-quality').textContent=idx===0?'画质·自动':'画质·'+TIERS[idx].label+'🔒';
     bus.emit('toast',{text:`画质：${TIERS[idx].label}`,level:'info'});
   });
 

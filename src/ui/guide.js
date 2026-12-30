@@ -1,5 +1,5 @@
 // 首次打开引导（一次性，localStorage 记住）
-import { openModal } from './help.js';
+import { openModal, closeModal } from './help.js';
 
 const KEY='ss-guide-done';
 const STEPS=[
@@ -26,6 +26,6 @@ export function maybeShowGuide(){
     document.getElementById('g-fs')?.addEventListener('click',()=>document.documentElement.requestFullscreen?.());
     document.getElementById('g-next')?.addEventListener('click',()=>{ if(i<STEPS.length-1){ i++; show(); } else done(); });
   };
-  const done=()=>{ localStorage.setItem(KEY,'1'); document.getElementById('module-overlay').innerHTML=''; };
+  const done=()=>{ localStorage.setItem(KEY,'1'); closeModal(); };
   show();
 }

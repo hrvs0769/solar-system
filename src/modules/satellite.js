@@ -114,7 +114,11 @@ export class Satellite extends ModuleBase {
     this.scene.add(this.orbitLine);
 
     // 卫星
-    this.sat = buildSatelliteModel(); this.sat.name='satellite'; this.scene.add(this.sat);
+    this.sat = buildSatelliteModel();
+    const owned=new Set();
+    this.sat.traverse(o=>{ if(o.material?.map) owned.add(o.material.map); });
+    owned.forEach(t=>this.track(t));
+    this.sat.name='satellite'; this.scene.add(this.sat);
 
     // —— 自由相机（OrbitControls：拖拽旋转 + 双手捏合缩放）——
     const dom = this.ctx.renderer.domElement;
@@ -170,7 +174,7 @@ export class Satellite extends ModuleBase {
       host.querySelector('#sat-why-toggle').textContent=(open?'▾':'▸')+' 这颗卫星是什么？';
     });
   }
-  exit(){ this.disposeScene(this.scene);
+  exit(){ this.disposeScene(this.scene); this.disposeResources();
     if(this.controls){ this.controls.dispose(); this.controls=null; }
     if(this.ctx.cameraRig && this.ctx.cameraRig.controls) this.ctx.cameraRig.controls.enabled=true;
   }
@@ -201,7 +205,7 @@ export class Satellite extends ModuleBase {
   }
 
   update(dt){
-    this._orbitA += dt * 0.25;
+    if(this.ctx.clock.running) this._orbitA += dt * 0.25 * this.ctx.clock.rate * 24;
     const satPos = this._orbitPos(this._orbitA);
     this.sat.position.copy(satPos);
     // 卫星姿态：-Z(对地)指向地球，+Y 沿轨道法向

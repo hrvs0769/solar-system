@@ -10,10 +10,10 @@ function saveAll(l){ localStorage.setItem(KEY, JSON.stringify(l)); }
 
 export function saveCurrentBookmark(ctx){
   const cam=ctx.camera, t=ctx.cameraRig.controls.target;
-  const {fraction,angle}=getPhase(dateToJd(new Date()));
+  const {fraction,angle}=getPhase(ctx.clock.jd);
   const l=listBookmarks();
   l.unshift({
-    id:Date.now(), jd:ctx.clock.jd, rateIndex:ctx.clock.rateIndex, moduleId:ctx.currentId||'orbit-view',
+    id:Date.now(), jd:ctx.clock.jd, rateIndex:ctx.clock.rateIndex, running:ctx.clock.running, moduleId:ctx.currentId||'orbit-view',
     cam:{x:cam.position.x,y:cam.position.y,z:cam.position.z}, tgt:{x:t.x,y:t.y,z:t.z},
     name:`${fmtJdLocal(ctx.clock.jd,-(new Date().getTimezoneOffset())/60)} · ${phaseName(fraction,angle)}`,
   });
@@ -21,7 +21,7 @@ export function saveCurrentBookmark(ctx){
 }
 export function applyBookmark(ctx, bm){
   if(bm.moduleId) ctx.switchModule(bm.moduleId);
-  if(typeof bm.rateIndex==='number') ctx.clock.setRate(bm.rateIndex);
+  if(typeof bm.rateIndex==='number') ctx.clock.restore(bm);
   ctx.clock.jump(bm.jd);
   if(bm.cam){ ctx.camera.position.set(bm.cam.x,bm.cam.y,bm.cam.z); ctx.cameraRig.controls.target.set(bm.tgt.x,bm.tgt.y,bm.tgt.z); }
   ctx.cameraRig.controls.update();

@@ -99,3 +99,20 @@ body.mission-active #m-module-ctx, body.mission-active #moon-badge, body.mission
 body.mission-active #mission-hud{left:8px!important;top:calc(10px + env(safe-area-inset-top))!important;
   min-width:0!important;max-width:calc(100vw - 16px)!important;padding:7px 10px!important;font-size:12px!important}
 body.mission-active #mission-hud #mission-count{font-size:18px!important}
+#m-module-ctx{max-height:45vh;overflow-y:auto}
+#quiz-opts button,#quiz-reveal,#evt-lab button{border:1px solid #ffffff38;border-radius:9px;padding:6px;background:#16243b;color:var(--text)}
+#quiz-opts button{width:68px;display:grid;justify-items:center}
+#quiz-opts .ok{border-color:var(--ok)}
+#quiz-opts .bad{border-color:var(--err)}
+#quiz-opts .dim{opacity:.5}
+#evt-lab input{max-width:125px}
+#mission-hud>div{max-width:min(440px,94vw);max-height:75vh;overflow:auto}
+#mission-hud button{background:#19283c;color:#edf4ff;border:1px solid #ffffff35;border-radius:8px;padding:6px 9px;cursor:pointer}
+#mission-hud button:hover{border-color:#ffb454}
+#m-top{pointer-events:auto;touch-action:pan-x}
+#m-ui .kid-only, .kid-mode #m-ui .adult-only, .kid-mode #m-tabs [data-mod="satellite"],
+.kid-mode #m-bm, .kid-mode #m-shot, .kid-mode #m-prop, .kid-mode #mp-ray, .kid-mode #mp-shadow{display:none}
+.kid-mode #m-ui .kid-only{display:block;font-size:18px;line-height:1.6}
+.kid-mode #btn-kid{border-color:var(--accent)}
+.kid-mode #m-tabs button{font-size:16px}
+#m-info .speak-btn{background:#20314a;color:var(--text);padding:10px;border-radius:10px;border:none}

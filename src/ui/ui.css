@@ -163,3 +163,8 @@ body.kid-mode #mission-sub{font-size:calc(14px*var(--ui-s)) !important;max-width
 body.kid-mode #mission-count{font-size:calc(28px*var(--ui-s)) !important}
 body.kid-mode #mission-dist{font-size:calc(13px*var(--ui-s)) !important}
 body.kid-mode #mission-hud button{font-size:calc(15px*var(--ui-s)) !important;padding:9px 16px !important}
+body.mission-active #bottom{display:none}
+#evt-lab [hidden]{display:none}
+#mission-hud>div{max-width:min(440px,94vw);max-height:75vh;overflow:auto}
+#mission-hud button{background:#19283c;color:#edf4ff;border:1px solid #ffffff35;border-radius:8px;padding:6px 9px;cursor:pointer}
+#mission-hud button:hover{border-color:#ffb454}

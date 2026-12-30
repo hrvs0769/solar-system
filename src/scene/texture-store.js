@@ -10,6 +10,7 @@ const FILE = {
 const CLOUD_FILE = '2k_earth_clouds.jpg';
 const RING_FILE = '2k_saturn_ring_alpha.png';
 
+const embedded = typeof __OFFLINE_TEXTURES__ === 'undefined' ? null : __OFFLINE_TEXTURES__;
 const base = () => {
   const b = (import.meta.env && import.meta.env.BASE_URL) || './';
   return `${b}textures/`;
@@ -22,10 +23,10 @@ export class TextureStore {
     this._pending = new Map();       // key -> Promise
     this.tier = 'high';              // high|mid|low；low 时真实贴图降到约 1K
     this._total = Object.keys(FILE).length + 1 + 1;   // 行星/太阳 + 云层 + 土星环
-    this._loaded = 0;
+    this._loaded = 0; this.failed = [];
   }
   // 贴图加载进度（用于启动画面百分比）
-  progress(){ return { loaded: this._loaded, total: this._total }; }
+  progress(){ return { loaded: this._loaded, total: this._total, failed:[...this.failed], real:this._loaded-this.failed.length }; }
   setTier(t){ this.tier = t; }
   // 低档：把真实贴图降采样到一半分辨率（省显存/带宽，离线无感）
   _downscale(tex){
@@ -44,12 +45,18 @@ export class TextureStore {
     if(this.cache.has(key)) return Promise.resolve(this.cache.get(key));
     if(this._pending.has(key)) return this._pending.get(key);
     const p = new Promise(resolve => {
-      const done = tex => { this.cache.set(key, tex); this._loaded++; resolve(tex); };
-      this.loader.load(base()+filename, tex => {
+      const done = tex => {
+        this.cache.set(key, tex);
+        this._loaded++;
+        this._pending.delete(key);
+        resolve(tex);
+        this.onProgress?.(this.progress());
+      };
+      this.loader.load(embedded?.[filename] || base()+filename, tex => {
         tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
         if(this.tier==='low' && tex.image) tex = this._downscale(tex);
         done(tex);
-      }, undefined, () => done(fallback) );
+      }, undefined, () => { this.failed.push(filename); done(fallback?.() ?? null); } );
     });
     this._pending.set(key, p); return p;
   }
@@ -57,19 +64,25 @@ export class TextureStore {
   surface(bodyId){
     const file = FILE[bodyId];
     if(this.cache.has(file)) return Promise.resolve(this.cache.get(file));
-    return this._loadReal(file, getFallbackTexture(bodyId));
+    return this._loadReal(file, ()=>getFallbackTexture(bodyId));
   }
   clouds(){
     const file = CLOUD_FILE;
     if(this.cache.has(file)) return Promise.resolve(this.cache.get(file));
-    return this._loadReal(file, getFallbackClouds());
+    return this._loadReal(file, ()=>getFallbackClouds());
   }
   ring(){
     const file = RING_FILE;
     if(this.cache.has(file)) return Promise.resolve(this.cache.get(file));
     return this._loadReal(file, null);
   }
-  dispose(){ this.cache.forEach(t=>t.dispose()); this.cache.clear(); }
+  dispose(){
+    this.cache.forEach(t=>t?.dispose());
+    this.cache.clear();
+    this._pending.clear();
+    this._loaded=0;
+    this.failed=[];
+  }
 }
 
 // 单例

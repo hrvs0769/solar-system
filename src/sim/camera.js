@@ -22,7 +22,11 @@ export class CameraRig {
     this.followId = null;
     this._fly = null;
   }
+  cancelFlight(){
+    this._fly=null; this.followId=null; this.controls.enabled=true;
+  }
   setPreset(name){
+    this.cancelFlight();
     const p = this.presets[name]; if(!p) return;
     this.camera.position.set(...p.pos);
     this.controls.target.set(...p.target);

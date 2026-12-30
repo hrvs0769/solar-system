@@ -1,10 +1,10 @@
-// e2e 端到端测试：真实浏览器逐点击验证交互。用法：npm run build:offline && node scripts/e2e.mjs
+// e2e 端到端测试：真实浏览器逐点击验证交互。用法：npm run build:web && node scripts/e2e.mjs
 import puppeteer from 'puppeteer-core';
 import http from 'http';
 import { readFile } from 'fs/promises';
 import { extname, join } from 'path';
 
-const ROOT = process.env.DIST || 'dist-offline';
+const ROOT = process.env.DIST || 'dist';
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const MIME = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.jpg':'image/jpeg', '.png':'image/png', '.json':'application/json' };
 
@@ -25,14 +25,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 const server = serve(ROOT);
 const base = `http://localhost:${server.address().port}/index.html`;
-const browser = await puppeteer.launch({ executablePath:CHROME, headless:'new', args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader'], defaultViewport:{width:1280,height:800} });
+const browser = await puppeteer.launch({ executablePath:CHROME, headless:'new', args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader'], defaultViewport:{width:1280,height:800,deviceScaleFactor:0.75} });
 const page = await browser.newPage();
 try{ await page.evaluateOnNewDocument(()=>{ try{ localStorage.setItem('ss-guide-done','1'); }catch(e){} }); }catch(e){}
 
 const pageErrors=[];
 page.on('pageerror', e=>pageErrors.push(e.message));
 await page.goto(base, {waitUntil:'load', timeout:30000});
-await sleep(4500);
+await page.waitForFunction(()=>window.__SS?.renderer.info.render.calls>0);
 
 const ev = fn => page.evaluate(fn);
 const click = async (sel)=>{
@@ -121,6 +121,10 @@ check('点「帮助」弹快捷键框', await ev(()=>!!document.getElementById('
 await page.keyboard.press('Escape'); await sleep(150);
 await click('#btn-qr'); await sleep(500);
 check('点「手机扫码」弹二维码框', await ev(()=>!!document.getElementById('modal-qr')));
+check('localhost 未填局域网地址时不生成错误链接', await ev(()=>!document.getElementById('qr-url').textContent));
+await ev(()=>{const input=document.getElementById('qr-host');input.value='192.168.1.8:8000';input.dispatchEvent(new Event('input'));});
+await page.waitForFunction(()=>document.getElementById('qr-canvas').width>0);
+check('局域网二维码保留端口',await ev(()=>document.getElementById('qr-url').textContent==='http://192.168.1.8:8000/mobile.html'));
 const qrCanvas = await ev(()=>{ const c=document.getElementById('qr-canvas'); return c?{w:c.width,h:c.height}:null; });
 check('二维码已绘制(非空白)', !!qrCanvas && qrCanvas.w>0, JSON.stringify(qrCanvas));
 await page.keyboard.press('Escape'); await sleep(150);
@@ -324,9 +328,9 @@ try{
   page2.on('request', r=>{ /textures\//.test(r.url()) ? r.abort() : r.continue(); });
   const err2=[]; page2.on('pageerror', e=>err2.push(e.message));
   await page2.goto(base, {waitUntil:'load', timeout:30000});
-  await sleep(6000);
-  const noTex = await page2.evaluate(()=>({ has:!!window.__SS, calls:window.__SS?.renderer?.info?.render?.calls||0 }));
-  check('贴图全部缺失时仍能启动（漏拷 textures 兜底）', noTex.has && noTex.calls>0, JSON.stringify(noTex));
+  await page2.waitForFunction(()=>window.__SS?.textureProgress().loaded===12 && window.__SS.renderer.info.render.calls>0);
+  const noTex = await page2.evaluate(()=>({ has:!!window.__SS, failed:window.__SS?.textureProgress().failed.length, calls:window.__SS?.renderer?.info?.render?.calls||0 }));
+  check('贴图全部缺失时仍能启动（漏拷 textures 兜底）', noTex.has && noTex.failed===12 && noTex.calls>0, JSON.stringify(noTex));
   check('贴图缺失时无 JS 报错', err2.length===0, err2.join('; '));
 } finally { await page2.close(); }
 

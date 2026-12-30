@@ -8,18 +8,22 @@ export class ModuleBase {
   // 记录待释放资源
   track(obj){ if(obj) this._disposables.push(obj); return obj; }
   disposeResources(){
-    this._disposables.forEach(o=>{ if(o&&o.dispose) { try{o.dispose();}catch(e){} } });
+    this._disposables?.forEach(o=>{ if(o&&o.dispose) { try{o.dispose();}catch(e){} } });
     this._disposables = [];
   }
   // 释放场景的几何/材质（贴图由 texture-store 缓存统一持有，不在此释放）
   disposeScene(scene){
     if(!scene) return;
+    const owned=new Set();
     scene.traverse(o=>{
-      if(o.geometry) o.geometry.dispose();
+      if(o.geometry) owned.add(o.geometry);
       if(o.material){
-        if(Array.isArray(o.material)) o.material.forEach(m=>m.dispose());
-        else o.material.dispose();
+        for(const mat of [o.material].flat()){
+          if(mat.map?.userData?.ownedByScene) owned.add(mat.map);
+          owned.add(mat);
+        }
       }
     });
+    owned.forEach(o=>o.dispose());
   }
 }

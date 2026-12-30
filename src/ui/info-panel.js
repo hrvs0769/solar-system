@@ -4,7 +4,7 @@ import { FACTS } from '../data/planet-facts.js';
 
 const fmtAU = au => au>0 ? `${au.toFixed(3)} AU（约 ${(au*149600000/10000).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g,',')} 万公里）` : '—';
 const fmtTemp = t => t===0?'—':`${t} ℃`;
-const fmtPer = p => typeof p==='number' ? `${Math.round(p)} 天` : p;
+const fmtPer = p => typeof p==='number' ? `${Number(p.toFixed(2))} 天` : p;
 
 export function initInfoPanel(ctx){
   const panel = document.getElementById('info-panel');
@@ -15,14 +15,22 @@ export function initInfoPanel(ctx){
   const off = bus.on('body.select', ({bodyId})=>{
     const f = FACTS[bodyId]; if(!f) return;
     document.body.classList.add('info-open');   // 隐藏右列角标/工具按钮，避免与面板叠盖
-    body.innerHTML = `
+    body.innerHTML=bodyFacts(bodyId);
+    panel.classList.add('open');
+  });
+  return off;
+}
+
+export function bodyFacts(bodyId){
+    const f=FACTS[bodyId]; if(!f) return "";
+    return `
       <h2>${f.emoji} ${f.zh} <small style="color:var(--muted);font-size:.7em">${f.en}</small></h2>
       <div class="sub adult-only">类型：${f.type}</div>
       <p class="desc kid-only" id="fact-kid">${f.kid||f.description}</p>
       <button class="tc-btn speak-btn kid-only" data-speak="#fact-kid" style="margin-top:10px">🔊 读一读</button>
       <div class="adult-only">
         <table>
-          <tr><td>距太阳</td><td>${fmtAU(f.distanceAU)}</td></tr>
+          <tr><td>${bodyId==='moon'?'平均地月距离':'距太阳'}</td><td>${bodyId==='moon'?f.distanceKm.toLocaleString()+' km':fmtAU(f.distanceAU)}</td></tr>
           <tr><td>公转周期</td><td>${fmtPer(f.periodDays)}</td></tr>
           <tr><td>自转周期</td><td>${typeof f.rotationDays==='number'?(f.rotationDays<0?'逆行 ':'')+Math.abs(f.rotationDays).toFixed(2)+' 天':'—'}</td></tr>
           <tr><td>直径</td><td>${f.diameterKm.toLocaleString()} km</td></tr>
@@ -36,7 +44,4 @@ export function initInfoPanel(ctx){
         <button class="tc-btn speak-btn" data-speak="#fact-desc" style="margin-top:10px">🔊 朗读</button>
         <div class="sub" style="margin-top:8px">数据：NASA/JPL 行星概况表</div>
       </div>`;
-    panel.classList.add('open');
-  });
-  return off;
 }

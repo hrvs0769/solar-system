@@ -30,11 +30,14 @@ export function initTimeControls(ctx){
   const off = bus.on('clock.changed', ()=>{
     const s = c.state();
     sel.value = s.rateIndex;
+    sel.disabled=c.fastForwarding;
+    const fast=document.getElementById('moon-ff');
+    if(fast) fast.textContent=c.fastForwarding?'停止快放':'一个月快放';
     playBtn.textContent = s.running ? '⏸' : '▶';
     const d = jdToDate(s.jd);
     display.textContent = fmtJdLocal(s.jd, -(new Date().getTimezoneOffset())/60);
     const iso = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-    if(dateInput.value !== iso) dateInput.value = iso;
+    if(document.activeElement!==dateInput && dateInput.value !== iso) dateInput.value = iso;
   });
   bus.emit('clock.changed', {});
   return off;

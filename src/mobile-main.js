@@ -1,3 +1,6 @@
+import { composeShot } from './ui/screenshot.js';
+import { showSizes } from './ui/compare.js';
+import { createSwitcher, startLoop } from './sim/modules.js';
 // 手机端主控：复用同一天文/场景/教学核心，重做为触屏 + 竖屏交互
 import * as THREE from 'three';
 import './mobile/mobile.css';
@@ -12,11 +15,12 @@ import { buildSystem } from './scene/build-system.js';
 import { createLabelRenderer } from './scene/labels.js';
 import { OrbitView } from './modules/orbit-view.js';
 import { MoonPhases } from './modules/moon-phases.js';
-import { Eclipse } from './modules/eclipse.js';
+import { Eclipse, eclipseLabel } from './modules/eclipse.js';
 import { Satellite } from './modules/satellite.js';
 import { LunarMission } from './modules/lunar-mission.js';
 import { fmtJdLocal, jdToDate, dateToJd } from './sim/timeutil.js';
-import { FACTS } from './data/planet-facts.js';
+import { bodyFacts } from './ui/info-panel.js';
+import { initKidMode } from './ui/kid-mode.js';
 import { listBookmarks, saveCurrentBookmark, applyBookmark } from './ui/bookmarks.js';
 import { initVoice } from './ui/speech.js';
 import { guardWebGL } from './ui/gl-guard.js';
@@ -71,51 +75,24 @@ async function boot(){
   ctx.mod = { moonPhases, eclipse, satellite };
   const lunarMission = new LunarMission(ctx);
   ctx.lunarMission = lunarMission;
-  let current = orbitView, currentId='orbit-view';
+
   cameraRig.bodyPosFn = id => orbitView.getPos(id) || {x:0,y:0,z:0};
   ctx.orbitView = orbitView;
 
-  function switchModule(id){
-    if(id===currentId) return;
-    if(lunarMission && lunarMission.active) lunarMission.cancel();   // 切模块自动取消奔月任务
-    current.exit();
-    const ov = document.getElementById('module-overlay'); if(ov) ov.innerHTML='';
+  createSwitcher(ctx,modules,id=>{
     q('m-info').classList.remove('open');
-    current = modules[id]; currentId = id;
-    current.enter();
-    // 全景专属角标（比例/今晚月相）只在全景显示，避免遮挡教学模块内容
-    q('scale-badge') && (q('scale-badge').style.display = id==='orbit-view' ? '' : 'none');
-    q('moon-badge') && (q('moon-badge').style.display = id==='orbit-view' ? '' : 'none');
-    bus.emit('module.activated', { moduleId:id });
-  }
-  ctx.switchModule = switchModule;
-  bus.on('module.switch', ({ moduleId }) => switchModule(moduleId));
-
-  // —— 渲染循环（异常兜底 + 空闲省电）——
-  let last=performance.now();
-  let lastCamStr=""; let lastInteract=performance.now();
-  ["pointerdown","touchstart","wheel","keydown"].forEach(ev=>window.addEventListener(ev, ()=>{ lastInteract=performance.now(); }, {passive:true}));
-  const onLoopError=(err)=>{ console.error("loop",err); try{ renderer.setAnimationLoop(null); }catch(e){} };
-  quality.startAutoSelect();
-  let bootHidden=false;
-  const hideBoot=()=>{ const b=document.getElementById("boot-screen"); if(b) b.style.display="none"; };
-  renderer.setAnimationLoop((now)=>{
-    try{
-      const rawDt=(now-last)/1000; const dt=Math.min(rawDt,0.1); last=now;
-      clock.tick(dt); astro.beginFrame(clock.jd);
-      current.update(dt); cameraRig.update(dt); quality.sample(dt);
-      if(lunarMission && lunarMission.active) lunarMission.update(Math.min(rawDt,0.3));
-      const camStr = camera.matrixWorld.elements.join(",")+"|"+cameraRig.controls.target.toArray().join(",");
-      const idle = !clock.running && currentId==="orbit-view" && !(lunarMission&&lunarMission.active) && camStr===lastCamStr && (now-lastInteract>600);
-      lastCamStr = camStr;
-      if(!idle){ if(lunarMission && lunarMission.active) lunarMission.render(); else current.render(); }
-      if(!bootHidden && textureStore.progress){
-        const pr=textureStore.progress(); const el=document.querySelector("#boot-screen .s"); if(el) el.textContent=`已加载 ${pr.loaded}/${pr.total} 张贴图 · 首次使用请稍候…`;
-      }
-      if(!bootHidden && renderer.info.render.calls>0){ bootHidden=true; hideBoot(); }
-    }catch(err){ onLoopError(err); }
+    for(const key of ['scale-badge','moon-badge','m-planets','m-prop','m-label','m-size']){
+      if(q(key)) q(key).style.display=id==='orbit-view'?'':'none';
+    }
   });
-
+  // —— 渲染循环（异常兜底 + 空闲省电）——
+  const onLoopError=(err)=>{ console.error("loop",err); document.getElementById("boot-screen")?.remove(); openModal("画面中断",'<button class="m-btn" id="retry-app">重新加载</button>'); q("retry-app").onclick=()=>location.reload(); try{ renderer.setAnimationLoop(null); }catch(e){} };
+  buildToast();
+  startLoop(ctx,onLoopError);
+  system.ready.then(()=>{
+    bus.emit('scene.ready');
+    if(textureStore.failed.length) bus.emit('toast',{level:'warn',text:'部分贴图缺失，已使用替代外观'});
+  }).catch(onLoopError);
   // —— 今晚真实月相角标（每分钟刷新）——
   const updateMoonBadge=()=>{ const b=document.getElementById("moon-badge"); if(!b) return;
     const ph=astro.getPhase((new Date()).getTime()/86400000+2440587.5);
@@ -129,13 +106,14 @@ async function boot(){
   buildCtx(ctx);             // module.activated → 渲染模块控制（经 ctx.mod 注入）
   buildInfo();                // body.select → 抽屉
   buildModals(ctx);           // about/help/截图/书签/引导
-  buildToast();
+
+  initKidMode(ctx);
   initVoice();
   bus.emit('module.activated', { moduleId:'orbit-view' });
 
   window.addEventListener('resize', ()=>{ camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth,window.innerHeight); labelRenderer.setSize(window.innerWidth,window.innerHeight); });
 
-  window.__SS = { textureProgress: () => textureStore.progress(), THREE, renderer, get scene(){return system.scene;}, get camera(){return camera;}, cameraRig, clock, quality, bus, get orbitView(){return orbitView;}, satellite, lunarMission, get currentId(){return currentId;} };
+  window.__SS = { textureProgress: () => textureStore.progress(), THREE, renderer, get scene(){return system.scene;}, get camera(){return camera;}, cameraRig, clock, quality, bus, get orbitView(){return orbitView;}, satellite, lunarMission, get currentId(){return ctx.currentId;} };
 }
 
 // —— 行星横滑条 ——
@@ -162,7 +140,10 @@ function buildTime(clock){
     const s=clock.state();
     play.textContent = s.running?'⏸':'▶';
     date.textContent = fmtJdLocal(s.jd, -(new Date().getTimezoneOffset())/60);
-    rate.textContent = RATE_LABELS[s.rateIndex];
+    rate.textContent = clock.fastForwarding?'快放中':RATE_LABELS[s.rateIndex];
+    rate.disabled=clock.fastForwarding;
+    const fast=q('mp-ff');
+    if(fast) fast.textContent=clock.fastForwarding?'停止快放':'一个月快放';
   });
   bus.emit('clock.changed',{});
 }
@@ -181,6 +162,7 @@ function buildCtx(ctx){
     });
   }
   bus.on('module.activated', ({moduleId})=>{
+    moonCtx._off?.();
     box.innerHTML=''; box.classList.remove('collapsed');
     q('m-planets').classList.toggle('hidden', moduleId!=='orbit-view');
     if(ctl){ const show=moduleId!=='orbit-view'; ctl.style.display=show?'':'none'; if(show) ctl.textContent='收起控件'; }
@@ -214,33 +196,28 @@ function moonCtx(box, mp, clock){
   box.querySelector('#mp-ff')?.addEventListener('click',()=>getMP()?.fastForward());
   box.querySelector('#mp-ray')?.addEventListener('click',e=>{ getMP()?.toggleRays(e.target); });
   box.querySelector('#mp-shadow')?.addEventListener('click',e=>{ getMP()?.toggleShadow(e.target); });
-  box.querySelector('#mp-quiz')?.addEventListener('click',()=>mobileQuiz(box, clock));
+  box.querySelector('#mp-quiz')?.addEventListener('click',()=>mobileQuiz(box, mp, clock));
   wireModuleBack(box);
 }
 // 手机端猜一猜：随机跳到一个关键相位，从地球视角作答
-function mobileQuiz(box, clock){
-  const targets=[0,90,180,270];
-  const angle=targets[Math.floor(Math.random()*4)];
-  const jd=astro.searchPhase(angle, clock.jd);
-  clock.jump(jd);
-  const names={0:'朔（新月）',90:'上弦月',180:'望（满月）',270:'下弦月'};
-  box.innerHTML = `<div class="row" style="color:var(--text);font-size:15px">从地球看（右/下视图），现在是哪个相位？</div>
-    <div class="row">${['朔（新月）','上弦月','望（满月）','下弦月'].map(n=>`<button class="m-btn" data-n="${n}">${n}</button>`).join('')}</div>
-    <div class="row" id="mq-result" style="color:var(--muted);font-size:14px"></div>
-    <div class="row">${helpRow()}</div>`;
-  box.querySelectorAll('[data-n]').forEach(b=>b.addEventListener('click',()=>{
-    const ok = b.getAttribute('data-n')===names[angle];
-    b.style.background = ok?'var(--ok)':'var(--err)';
-    const r=box.querySelector('#mq-result');
-    if(r) r.textContent = ok?'回答正确！太阳照亮半球的朝向与我们的视线角度决定了月相。':'再想想：太阳光从哪个方向照亮月球？';
-  }));
-  wireModuleBack(box);
+function mobileQuiz(box, mp, clock){
+  mp.quiz();
+  const quiz=document.getElementById('quiz-box');
+  box.replaceChildren(quiz);
+  Object.assign(quiz.style,{position:'static',transform:'none',padding:'6px'});
+  const opts=quiz.querySelector('#quiz-opts');
+  opts.style.flexWrap='wrap';
+  quiz.querySelector('#quiz-reveal').addEventListener('click',()=>{
+    document.getElementById('moon-ctx').appendChild(quiz);
+    moonCtx(box,mp,clock);
+  }, {once:true});
 }
 function eclipseCtx(box, ec){
   const evs = (ec && ec.events) || [];
-  box.innerHTML = `<div class="evt-list" style="max-height:26vh"><div class="m-title" style="padding:0 2px 6px">近期日月食（点某条跳到该次）</div>${evs.map((ev,i)=>`<div class="evt" data-i="${i}"><div class="kind">${ev.type==='solar'?'☀️':'🌕'} ${(ev.kind==='annular'?'日环食':ev.kind==='total'?(ev.type==='solar'?'日全食':'月全食'):ev.kind==='partial'?'偏食':'半影月食')}</div><div>${ev.date.toLocaleDateString('zh-CN')}</div></div>`).join('')}
+  box.innerHTML = `<div class="evt-list" style="max-height:26vh"><div class="m-title" style="padding:0 2px 6px">近期日月食（点某条跳到该次）</div>${evs.map((ev,i)=>`<div class="evt" data-i="${i}"><div class="kind">${ev.type==='solar'?'☀️':'🌕'} ${eclipseLabel(ev)}</div><div>${ev.date.toLocaleDateString('zh-CN')}</div></div>`).join('')}
       <div style="margin-top:6px">${helpRow()}</div></div>`;
   box.querySelectorAll('.evt').forEach(el=>el.addEventListener('click',()=>ec?.selectEvent(+el.getAttribute('data-i'))));
+  box.prepend(ec.lab);
   wireModuleBack(box);
 }
 
@@ -259,24 +236,9 @@ function buildInfo(){
   const panel=q('m-info'), body=q('m-info-body');
   q('m-info-close').addEventListener('click',()=>panel.classList.remove('open'));
   bus.on('body.select', ({bodyId})=>{
-    const f=FACTS[bodyId]; if(!f) return;
-    body.innerHTML = `<h2>${f.emoji} ${f.zh} <small style="color:var(--muted);font-size:.7em">${f.en}</small></h2>
-      <div class="sub adult-only">类型：${f.type}</div>
-      <p class="desc kid-only" id="fact-kid">${f.kid||f.description}</p>
-      <button class="tc-btn speak-btn kid-only" data-speak="#fact-kid" style="margin-top:10px">🔊 读一读</button>
-      <div class="adult-only">
-      <table>
-        <tr><td>距太阳</td><td>${f.distanceAU>0 ? f.distanceAU.toFixed(3)+' AU' : '—'}</td></tr>
-        <tr><td>公转周期</td><td>${typeof f.periodDays==='number'?Math.round(f.periodDays)+' 天':'—'}</td></tr>
-        <tr><td>直径</td><td>${f.diameterKm.toLocaleString()} km</td></tr>
-        <tr><td>平均温度</td><td>${f.tempC} ℃</td></tr>
-        <tr><td>卫星数</td><td>${f.moons}</td></tr>
-        <tr><td>轴倾角</td><td>${f.obliquityDeg}°</td></tr>
-      </table>
-      <p class="desc" id="fact-desc">${f.description}</p>
-      ${f.faq?`<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(90,160,255,.08)">${f.faq.map(x=>`<p style="margin-bottom:6px;font-size:14px"><b style="color:var(--accent2)">❓ ${x.q}</b><br><span style="color:var(--muted)">${x.a}</span></p>`).join('')}</div>`:''}
-      <button class="tc-btn speak-btn" data-speak="#fact-desc" style="margin-top:10px">🔊 朗读</button>
-      </div>`;
+    const html=bodyFacts(bodyId);
+    if(!html) return;
+    body.innerHTML=html;
     panel.classList.add('open');
   });
 }
@@ -286,22 +248,23 @@ function openModal(title, html){
   const m=q('m-modal'); m.classList.add('open');
   m.innerHTML = `<div class="card"><h2>${title}</h2>${html}<button class="close" data-close>关闭</button></div>`;
   m.querySelector('[data-close]').addEventListener('click',()=>m.classList.remove('open'));
-  m.addEventListener('click',e=>{ if(e.target===m) m.classList.remove('open'); });
+  m.onclick=e=>{ if(e.target===m) m.classList.remove('open'); };
 }
 function buildModals(ctx){
   const HELP = [['空格/点按 ⏸','暂停'],['点按今','回到今天'],['点按 1秒=..','调速'],['单指拖动','旋转视角'],['双指捏合','缩放'],['点行星','查看资料'],['H 键盘','隐藏界面']];
   q('m-help').addEventListener('click',()=>openModal('操作说明', `<table>${HELP.map(([k,d])=>`<tr><td>${k}</td><td>${d}</td></tr>`).join('')}</table>`));
   q('m-about').addEventListener('click',()=>openModal('关于 · 素材来源', `<p style="color:var(--muted)">数据与素材：astronomy-engine(MIT) · NASA/JPL 行星概况表(PD) · Solar System Scope 贴图(CC BY 4.0，需署名)。</p>`));
   q('m-fs').addEventListener('click',()=>{ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); });
+  q('m-size').onclick=()=>showSizes(html=>openModal('天体半径',html));
   q('m-prop')?.addEventListener('click',()=>{ const ov=ctx.orbitView || window.__SS?.orbitView; ov?.toggleProportion(); });
   q('m-label')?.addEventListener('click',()=>{ const ov=ctx.orbitView || window.__SS?.orbitView; if(!ov) return; ov.toggleLabels(); const e=q('m-label'); if(e){ e.textContent = ov.labelsVisible?'标签':'标签·关'; e.classList.toggle('off', !ov.labelsVisible); } });
   q('m-mission')?.addEventListener('click',()=>{ const lm=ctx.lunarMission; if(!lm) return; if(lm.active){ lm.cancel(); return; }
     const cur=(window.__SS && window.__SS.currentId) || 'orbit-view';
-    if(cur!=='orbit-view'){ bus.emit('module.switch',{moduleId:'orbit-view'}); setTimeout(()=>lm.start(), 250); }
+    if(cur!=='orbit-view'){ bus.emit('module.switch',{moduleId:'orbit-view'}); lm.start(); }
     else lm.start(); });
   // 截图分享
   q('m-shot')?.addEventListener('click',()=>{
-    let url=null; try{ url=ctx.renderer.domElement.toDataURL('image/png'); }catch(e){}
+    const url=composeShot(ctx.renderer,()=> (ctx.lunarMission.active?ctx.lunarMission:ctx.current).render());
     openModal('📷 保存画面', url
       ? `<img src="${url}" style="width:100%;border-radius:10px;display:block"/><a class="m-btn" download="solar.png" href="${url}" style="margin-top:12px;text-decoration:none">下载图片</a>`
       : '<p style="color:var(--warn)">截图失败</p>');

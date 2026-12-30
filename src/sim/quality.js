@@ -12,47 +12,73 @@ export class Quality {
     this.renderer = renderer;
     this.onApply = onApply || (()=>{});
     this.tierIndex = 0;
-    this._samples = []; this._watchWindow = [];
-    this._watchAcc = 0; this._watchCount = 0; this._watchSince = 0;
+    this._autoActive = false;
+    this._manual = false;
+    this._autoTime = 0;
+    this._autoFrames = 0;
+    this._watchTime = 0;
+    this._watchFrames = 0;
+    this._lowStreak = 0;
   }
   get tier(){ return TIERS[this.tierIndex]; }
-  setTier(i, silent){
+  _resetWatch(){
+    this._watchTime = 0;
+    this._watchFrames = 0;
+    this._lowStreak = 0;
+  }
+  _applyTier(i, silent){
     this.tierIndex = Math.min(Math.max(0, i|0), TIERS.length-1);
     const t = this.tier;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, t.pixelRatio));
     this.onApply(t);
     if(!silent) bus.emit('quality.changed', { tier:t });
   }
+  setTier(i, silent){
+    this._manual = true;
+    this._autoActive = false;
+    this._resetWatch();
+    this._applyTier(i, silent);
+  }
   // 启动自动选档：采样 3 秒帧率
   startAutoSelect(fps){
-    this._selectSamples = []; this._selectIdx = 0; this._selectTarget = 3*60;
-    this._selectFps = fps;
+    if(this._manual) return;
+    this._autoActive = true;
+    this._autoTime = 0;
+    this._autoFrames = 0;
+    this._resetWatch();
   }
-  // 每帧调用；启动期采样选档，其后 watchdog 降档
+  // 每帧调用；按经过秒数采样；忽略后台暂停帧
   sample(dt){
-    const fps = dt>0 ? 1/dt : 60;
-    // 启动 3 秒自动选档
-    if(this._selectSamples && this._selectSamples.length < this._selectTarget){
-      this._selectSamples.push(fps);
-      if(this._selectSamples.length === this._selectTarget){
-        const avg = this._selectSamples.reduce((a,b)=>a+b,0)/this._selectSamples.length;
-        if(avg < 30) this.setTier(2, true);
-        else if(avg < 45) this.setTier(1, true);
-        this._selectSamples = null;
+    if(this.locked) return;
+    if(!(dt > 0) || dt > 0.5) return;
+    if(this._autoActive){
+      this._autoTime += dt;
+      this._autoFrames++;
+      if(this._autoTime >= 3){
+        const avg = this._autoFrames / this._autoTime;
+        this._autoActive = false;
+        this._resetWatch();
+        if(avg < 30-1e-6) this._applyTier(this.tierIndex + 2, true);
+        else if(avg < 45-1e-6) this._applyTier(this.tierIndex + 1, true);
         bus.emit('toast', { text:`已自动选择「${this.tier.label}」画质`, level:'info' });
       }
       return;
     }
-    // 运行时 watchdog：<30fps 持续 2 窗降档
-    this._watchAcc += fps; this._watchCount++;
-    if(this._watchCount >= 60){ // 约每秒
-      const avgFps = this._watchAcc/this._watchCount;
-      this._watchAcc = 0; this._watchCount = 0;
-      if(avgFps < 30){ this._watchWindow.push(1); } else { this._watchWindow.shift(); this._watchWindow.push(0); }
-      if(this._watchWindow.filter(Boolean).length >= 2 && this.tierIndex>0){
-        this.setTier(this.tierIndex-1);
-        this._watchWindow = [];
-        bus.emit('toast', { text:`检测到降帧，已自动降为「${this.tier.label}」画质`, level:'info' });
+    this._watchTime += dt;
+    this._watchFrames++;
+    if(this._watchTime >= 1){
+      const avg = this._watchFrames / this._watchTime;
+      this._watchTime = 0;
+      this._watchFrames = 0;
+      if(avg < 30-1e-6 && this.tierIndex<TIERS.length-1){
+        this._lowStreak++;
+        if(this._lowStreak >= 2 && this.tierIndex < TIERS.length - 1){
+          this._lowStreak = 0;
+          this._applyTier(this.tierIndex + 1);
+          bus.emit('toast', { text:`检测到降帧，已自动降为「${this.tier.label}」画质`, level:'info' });
+        }
+      } else {
+        this._lowStreak = 0;
       }
     }
   }

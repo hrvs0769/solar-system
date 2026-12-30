@@ -80,9 +80,9 @@ export class MoonPhases extends ModuleBase {
 
     // 灯光（每帧按太阳方向更新；右视图靠它得到正确月相）
     this.light = new THREE.DirectionalLight(0xffffff, 2.4);
-    this.sceneTop.add(this.light); this.sceneEarth.add(this.light);
+    this.topLight=this.light.clone(); this.sceneTop.add(this.topLight); this.sceneEarth.add(this.light);
     this.sceneTop.add(this.light.target); this.sceneEarth.add(this.light.target);
-    this.amb = new THREE.AmbientLight(0x334, 0.3); this.sceneTop.add(this.amb); this.sceneEarth.add(this.amb);
+    this.amb = new THREE.AmbientLight(0x334, 0.3); this.sceneTop.add(this.amb.clone()); this.sceneEarth.add(this.amb);
 
     this._buildOverlay();
     textureStore.surface('moon').then(t=>{ assignMap(this.earthViewMoon,t); if(this.moonMesh.userData.mat) this.moonMesh.userData.mat.uniforms.uMap.value = t; });
@@ -100,7 +100,7 @@ export class MoonPhases extends ModuleBase {
         <div style="position:absolute;top:120px;left:14px;background:var(--panel-solid);border-radius:var(--radius);max-width:250px;overflow:hidden">
           <button id="mp-why-toggle" style="display:block;width:100%;text-align:left;background:none;border:none;color:var(--accent);font-size:13px;padding:8px 10px;cursor:pointer">▸ 为什么月相会变？</button>
           <div id="mp-why-body" style="display:none;padding:0 10px 10px;font-size:12.5px;line-height:1.6;color:var(--text)">
-          <span class="adult-only" id="mp-why-adult">月球绕地球<b>公转</b>(29.5天) → 「太阳-地球-月球」<b style="color:#ffd54a">夹角</b>不断变化 → 我们看到的亮面比例变化。<br>
+          <span class="adult-only" id="mp-why-adult">月球绕地球<b>公转</b>（约27.3天，月相周期约29.5天） → 「太阳-地球-月球」<b style="color:#ffd54a">夹角</b>不断变化 → 我们看到的亮面比例变化。<br>
           <span style="color:var(--muted)">夹角 0°=朔 · 90°=上弦 · 180°=望 · 270°=下弦（轨道上四个蓝点）。</span><br>
           <span style="color:var(--muted)">月相不是地球影子（那是月食）；月球<b>自转与公转同步</b>，永远同一面朝地球。</span></span>
           <span class="kid-only" id="mp-why-kid">月球自己不会发光，是太阳照亮了它的一半。它绕着地球转圈圈，我们看到的亮亮的部分就一会儿多、一会儿少。</span>
@@ -143,27 +143,34 @@ export class MoonPhases extends ModuleBase {
   }
   exit(){
     this.disposeScene(this.sceneTop); this.disposeScene(this.sceneEarth);
-    this.quizState = null; this._quizViewOnly = false; this._ffActive = false;
+    this.ctx.clock.stopMonth();
+    if(this.quizState?.active) this.ctx.clock.unlock();
+    this.quizState = null; this._quizViewOnly = false;
   }
 
   goPreset(angle){
+    if(this.quizState?.active) this.reveal();
     const jd = searchPhase(angle, this.ctx.clock.jd);
     if(jd!=null){ this.clockJump(jd); const {fraction,angle:a}=getPhase(jd); this.ctx.bus.emit('toast',{text:`已跳到 ${phaseName(fraction,a)}`,level:'info'}); }
   }
   clockJump(jd){ this.ctx.clock.jump(jd); }
   fastForward(){
-    if(this._ffActive){ this._ffActive=false; this.ctx.bus.emit('toast',{text:'已停止快放',level:'info'}); return; }
-    this._ffActive = true; this._ffT = 0; this.ctx.bus.emit('toast',{text:'快放一个月（28 秒）',level:'info'});
+    const c=this.ctx.clock;
+    if(this.quizState?.active) return;
+    if(c.fastForwarding) c.stopMonth(); else c.startMonth();
+    this.ctx.bus.emit('toast',{text:c.fastForwarding?'快放一个月（28 秒）':'已停止快放',level:'info'});
   }
   toggleRays(btn){ const on=!this.rays.visible; this.rays.visible=on; btn.style.background=on?'var(--ok)':''; }
   toggleShadow(btn){ const on=!this.shadowCone.visible; this.shadowCone.visible=on; btn.style.background=on?'var(--ok)':''; }
 
   quiz(){
+    if(this.quizState?.active) return;
     const targets=[0,90,180,270];
     const angle = targets[Math.floor(Math.random()*4)];
     const jd = searchPhase(angle, this.ctx.clock.jd);
     this.quizState = { angle, jd, active:true, answered:false, revealing:false };
     this.clockJump(jd);
+    this.ctx.clock.lock();
     this._quizViewOnly = true;
     const phaseLabel = document.getElementById('phaseLabel');
     if(phaseLabel) phaseLabel.textContent = '猜一猜：此刻从地球看，月球是？';
@@ -183,6 +190,8 @@ export class MoonPhases extends ModuleBase {
     document.getElementById('quiz-result').textContent='';
   }
   reveal(){
+    if(!this.quizState?.active) return;
+    this.ctx.clock.unlock();
     this._quizViewOnly=false; this.quizState.active=false; this.quizState.revealing=true;
     document.getElementById('quiz-box').style.display='none';
     document.getElementById('phaseLabel').textContent = '揭晓：'+this.currentPhaseLabel();
@@ -209,7 +218,7 @@ export class MoonPhases extends ModuleBase {
     // 俯视月球：照亮半球朝向太阳
     if(this.moonMesh.userData.mat) this.moonMesh.userData.mat.uniforms.uSunDir.value.copy(sdir);
     // 灯光沿太阳方向（右视图月相由它决定）
-    this.light.position.copy(sdir.clone().multiplyScalar(10)); this.light.target.position.set(0,0,0);
+    this.light.position.copy(sdir.clone().multiplyScalar(10)); this.light.target.position.set(0,0,0); this.topLight.position.copy(this.light.position);
 
     // 太阳及其光晕
     const sunPos = sdir.clone().multiplyScalar(SUN_DIST);
@@ -224,7 +233,7 @@ export class MoonPhases extends ModuleBase {
     // 四个关键相位打点（相对太阳方向 0/90/180/270°）
     this._updateTicks(sdir, mdir);
     // 地球影子示意锥（沿反日方向）
-    this.shadowCone.position.set(0,0,0);
+    this.shadowCone.position.copy(sdir).multiplyScalar(-0.25);
     this.shadowCone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), sdir.clone().negate());
 
     // 地球视角：相机在地球望向月球（月球放真实方向，光照自动给出正确相位）
@@ -246,10 +255,10 @@ export class MoonPhases extends ModuleBase {
     // 相位标签（含夹角）
     const label = document.getElementById('phaseLabel');
     if(label && !this.quizState?.active) label.textContent = this.currentPhaseLabel();
-    // 快放
-    if(this._ffActive){ this._ffT+=dt; this.ctx.clock.jd += (29.53/28)*dt; if(this._ffT>=28){ this._ffActive=false; this.ctx.bus.emit('toast',{text:'一个月演示完成',level:'ok'}); } }
-    // 自转
-    this.earthViewMoon.rotation.y=jd;
+    // 局部 +X 为月面中央，使近侧始终朝向地球。
+    this.earthViewMoon.lookAt(0,0,0);
+    this.earthViewMoon.rotateY(-Math.PI/2);
+    this.moonMesh.quaternion.copy(this.earthViewMoon.quaternion);
   }
   _buildRays(){
     this.rayLines = [];
@@ -278,9 +287,12 @@ export class MoonPhases extends ModuleBase {
   }
   _updateSight(mp){
     const pts=[new THREE.Vector3(0,0,0), new THREE.Vector3(mp.x,mp.y,mp.z)];
-    this.sightLine.geometry.dispose();
-    this.sightLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-    this.sightLine.computeLineDistances();
+    this.sightLine.geometry.setFromPoints(pts);
+    const geo=this.sightLine.geometry;
+    if(!geo.attributes.lineDistance) this.sightLine.computeLineDistances();
+    geo.attributes.lineDistance.setX(1,R_ORBIT);
+    geo.attributes.lineDistance.needsUpdate=true;
+    geo.computeBoundingSphere();
     this.sightArrow.position.copy(new THREE.Vector3(mp.x,mp.y,mp.z));
     this.sightArrow.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), new THREE.Vector3(mp.x,mp.y,mp.z).normalize());
   }
@@ -298,15 +310,15 @@ export class MoonPhases extends ModuleBase {
       v.rotateAround(new THREE.Vector2(0,0), th);
       pts.push(new THREE.Vector3(v.x,0,v.y));
     }
-    this.arcLine.geometry.dispose();
-    this.arcLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+    this.arcLine.geometry.setFromPoints(pts);
+    this.arcLine.geometry.computeBoundingSphere();
   }
   _updateTicks(sdir, mdir){
     const {angle} = getPhase(this.ctx.clock.jd);   // 月球距太阳的经度角 0..360
     const base = new THREE.Vector2(sdir.x, sdir.z).normalize();
     [0,90,180,270].forEach((deg,i)=>{
       const v = base.clone().multiplyScalar(R_ORBIT);
-      v.rotateAround(new THREE.Vector2(0,0), deg*Math.PI/180);
+      v.rotateAround(new THREE.Vector2(0,0), -deg*Math.PI/180);
       const d = this.tickDots[i];
       d.position.set(v.x, 0, v.y);
       // 当前夹角与关键角接近时高亮

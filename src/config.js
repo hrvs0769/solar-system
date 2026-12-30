@@ -6,12 +6,6 @@ export const SIZE_FACTOR_SUN = 60;        // 太阳视觉半径 = 真实 ×60（
 export const MOON_ORBIT_SCHEMATIC = 0.16;   // 月地示意轨道半径（AU，须大于地球视觉半径）
 export const MOON_RADIUS_SCHEMATIC = 0.02;  // 月球示意视觉半径（AU）
 
-// 「真实比例」模式：轨道距离始终真实（不缩放），天体大小用该系数轻度放大，
-// 使孩子仍能看到太阳与各行星（真实尺度下体几乎不可见）；该系数即"稍微失真"。
-export const REAL_SIZE_RATIO = 0.22;        // 天体视觉半径 = 教学尺寸 × 0.22
-export const MIN_SUN_PX = 15;               // 真实比例下，太阳至少 ~15px 直径（可定位参照）
-export const MIN_PLANET_PX = 6;             // 真实比例下，行星至少 ~6px 直径（避免消失）
-
 export const SEED = 20260901;
 
 // 轨道半长轴（AU，用于轨道线采样范围与数据面板）

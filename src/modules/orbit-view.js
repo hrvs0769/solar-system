@@ -1,7 +1,7 @@
 // 全景主模块：太阳系运转、自由观察、锁定、比例模式、月球三态、信息面板
 import * as THREE from 'three';
 import { ModuleBase } from './module-base.js';
-import { BODIES, LUNA, ORBIT_A_AU, KM_PER_AU, MOON_ORBIT_SCHEMATIC, MOON_RADIUS_SCHEMATIC, REAL_SIZE_RATIO, MIN_SUN_PX, MIN_PLANET_PX } from '../config.js';
+import { BODIES, LUNA, ORBIT_A_AU, KM_PER_AU, MOON_ORBIT_SCHEMATIC, MOON_RADIUS_SCHEMATIC } from '../config.js';
 
 const JD0 = 2451545.0;
 
@@ -15,7 +15,6 @@ export class OrbitView extends ModuleBase {
     this.selected = null;
     this.kepler = false;
     this.pickables = [];
-    this._keplerRes = [];
     this.keplerGroup = new THREE.Group(); this.keplerGroup.name='kepler'; this.keplerGroup.visible=false;
     this.ctx.system.root.add(this.keplerGroup);
     this._buildPickables();
@@ -39,6 +38,7 @@ export class OrbitView extends ModuleBase {
   _moonPos(jd){
     const earth=this.pos.earth || this.ctx.astro.helioScene('earth', jd);
     const g=this.ctx.astro.moonGeoScene(jd);
+    if(this.proportion==='real') return {x:earth.x+g.x, y:earth.y+g.y, z:earth.z+g.z};
     const len=Math.hypot(g.x,g.y,g.z)||1;
     // 统一用"示意轨道距离"（0.16 AU）：若用真实距离(0.00257)，月球会被放大后的地球吞没而不可见，
     // 反而像"月亮消失了"。月球"更小/更远"的真实感受由尺寸比例与轨道线传达。
@@ -67,22 +67,7 @@ export class OrbitView extends ModuleBase {
       group.position.set(p.x,p.y,p.z);
       const def = group.userData.body;
       const sf = def.sizeFactor;
-      let scale;
-      if(this.proportion==='real'){
-        // 「真实比例」：轨道距离真实；天体大小用 REAL_SIZE_RATIO 轻度放大（可见但小），
-        // 并给一个最小屏幕尺寸兜底，避免任何天体（尤其最远/最小的）消失。
-        const cam=this.ctx.camera, r=this.ctx.renderer;
-        const h=r.domElement.clientHeight, fovV=cam.fov*Math.PI/180;
-        const pxPerRad=(h/2)/Math.tan(fovV/2);
-        const dist=Math.max(cam.position.distanceTo(group.position), 1e-6);
-        const minPx = id==='sun' ? MIN_SUN_PX : MIN_PLANET_PX;
-        const teachR = def.radiusKm/KM_PER_AU * sf;
-        const minScale = ((minPx/2)/pxPerRad*dist) / teachR;
-        scale = Math.max(REAL_SIZE_RATIO, minScale);
-      } else {
-        scale = 1;
-      }
-      group.scale.setScalar(scale);
+      group.scale.setScalar(this.proportion==='real' ? 1/sf : 1);
       if(id==='sun'){
         // 太阳自转：赤道约 25.38 天一圈（较差自转，演示用均匀近似）
         group.rotation.y = ((jd - JD0)/25.38) * Math.PI*2;
@@ -98,7 +83,7 @@ export class OrbitView extends ModuleBase {
       const earthBase = (earthG && earthG.userData && earthG.userData.radiusAU) || 0.0511;
       const earthR = (earthG ? earthG.scale.x : 1) * earthBase;   // 地球当前显示半径
       // 示意：月球约为地球显示半径的 44%（清晰可见、仍比地球小）；真实：约 29%（真实地月半径比≈0.27）
-      let targetR = this.moonMode==='schematic' ? earthR*0.44 : (this.moonMode==='real' ? earthR*0.29 : 0);
+      let targetR = this.moonMode==='schematic' ? earthR*0.44 : (this.moonMode==='real' ? earthR*(LUNA.radiusKm/6371) : 0);
       // 最小屏幕尺寸兜底，且上限确保月球始终小于地球
       const cam=this.ctx.camera, r=this.ctx.renderer;
       const h=r.domElement.clientHeight, fovV=cam.fov*Math.PI/180;
@@ -106,33 +91,46 @@ export class OrbitView extends ModuleBase {
       const dist=Math.max(cam.position.distanceTo(new THREE.Vector3(p.x,p.y,p.z)), 1e-6);
       const minVisible=(1.5)/pxPerRad*dist;   // 目标直径约 3px（确保月球可见，又不至于反超地球）
       targetR = Math.min(Math.max(targetR, minVisible), earthR*0.9);
+      if(this.proportion==='real') targetR=LUNA.radiusKm/KM_PER_AU;
       moon.visible = this.moonMode!=='hidden';
       moon.scale.setScalar(baseR>0 ? targetR/baseR : 0);
       moon.userData.update(jd - JD0);
     }
     this._updateLabels();
-    if(this.kepler) this._updateKepler(jd);
+    if(this.kepler && (this._areaDate!==jd || this._areaBody!==this.selected)){
+      this._updateKepler(jd);
+      this._areaDate=jd;
+      this._areaBody=this.selected;
+    }
   }
   _updateKepler(jd){
     const a=this.ctx.astro;
-    const id = (this.selected && BODIES.some(b=>b.id===this.selected)) ? this.selected : 'earth';
+    const id = (this.selected && this.selected!=='sun' && BODIES.some(b=>b.id===this.selected)) ? this.selected : 'earth';
     const def = this._bodyDef(id);
     const period = def.periodDays || 365.25;
     const seg = period/14, N=26;
-    this._keplerRes.forEach(o=>o.dispose()); this._keplerRes=[];
-    this.keplerGroup.clear();
-    [0, 0.5].forEach((phase,pi)=>{
-      const t0 = jd + phase*period;
-      const pos=[0,0,0];
-      for(let k=0;k<=N;k++){ const p=a.helioScene(id, t0 + seg*(k/N)); pos.push(p.x,p.y,p.z); }
-      const idx=[]; for(let k=1;k<=N;k++) idx.push(0,k,k+1);
-      const geo=new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
-      geo.setIndex(idx);
-      const mat=new THREE.MeshBasicMaterial({ color:new THREE.Color(def.color), transparent:true, opacity: pi===0?0.30:0.16, side:THREE.DoubleSide, depthWrite:false });
-      const m=new THREE.Mesh(geo,mat); this._keplerRes.push(geo,mat);
-      this.keplerGroup.add(m);
-    });
+    for(let i=0;i<2;i++){
+      let sector=this.keplerGroup.children[i];
+      if(!sector){
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array((N+2)*3),3));
+        const idx=[];
+        for(let k=1;k<=N;k++) idx.push(0,k,k+1);
+        geo.setIndex(idx);
+        sector=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({
+          transparent:true,opacity:i===0?0.30:0.16,side:THREE.DoubleSide,depthWrite:false
+        }));
+        this.keplerGroup.add(sector);
+      }
+      sector.material.color.set(def.color);
+      const attr=sector.geometry.attributes.position;
+      for(let k=0;k<=N;k++){
+        const p=a.helioScene(id,jd+i*period/2+seg*k/N);
+        attr.setXYZ(k+1,p.x,p.y,p.z);
+      }
+      attr.needsUpdate=true;
+      sector.geometry.computeBoundingSphere();
+    }
   }
   _updateLabels(){
     const s=this.ctx.system;
@@ -155,6 +153,7 @@ export class OrbitView extends ModuleBase {
     });
   }
   _raycast(cx,cy){
+    if(this.ctx.currentId!=='orbit-view'||this.ctx.missionActive) return;
     const rc = new THREE.Raycaster(); const ndc=new THREE.Vector2();
     ndc.x=(cx/window.innerWidth)*2-1; ndc.y=-(cy/window.innerHeight)*2+1;
     rc.setFromCamera(ndc, this.ctx.camera);
@@ -169,23 +168,24 @@ export class OrbitView extends ModuleBase {
 
   // 供 UI 调用
   toggleProportion(){ this.setProportion(this.proportion==='teaching'?'real':'teaching'); }
-  cycleMoonMode(){ const order=['schematic','real','hidden']; const i=order.indexOf(this.moonMode); this.setMoonMode(order[(i+1)%3]); }
+  cycleMoonMode(){ const order=this.proportion==='real'?['real','hidden']:['schematic','real','hidden']; const i=order.indexOf(this.moonMode); this.setMoonMode(order[(i+1)%3]); }
   toggleKepler(){
     this.kepler = !this.kepler; this.keplerGroup.visible = this.kepler;
     if(this.kepler) this.ctx.bus.emit('toast',{text:'面积定律：相等时间扫过相等面积——近日点弧更长、走得更快',level:'info'});
   }
   setProportion(mode){
     this.proportion=mode;
+    if(mode==='real' && this.moonMode!=='hidden') this.moonMode='real';
     const b=document.getElementById('scale-badge');
     if(b) b.textContent = mode==='real'
-      ? '真实距离比例 · 轨道距离真实，天体大小轻度放大以便观察'
+      ? '真实距离比例 · 半径与距离同尺度，微小天体请看标签'
       : '教学比例 · 行星大小放大示意（非等比）';
     this.ctx.bus.emit('toast',{text: mode==='real'?'已切换真实距离比例：轨道距离真实，请体会"天体相对距离之远"':'已切换教学比例',level:'info'});
     this._syncViewBtns();
   }
   setMoonMode(mode){
     this.moonMode=mode;
-    this.ctx.bus.emit('toast',{text: mode==='schematic'?'月球距离与大小已放大（示意，便于看清）':(mode==='real'?'月球真实大小只有地球的约1/4（距离为示意，便于看清）':'月球已隐藏'),level:'info'});
+    this.ctx.bus.emit('toast',{text: mode==='schematic'?'月球距离与大小已放大（示意，便于看清）':(this.proportion==='real'&&mode==='real'?'地月使用真实尺度':mode==='real'?'月球真实大小只有地球的约1/4（距离为示意，便于看清）':'月球已隐藏'),level:'info'});
     this._syncViewBtns();
   }
   toggleLabels(){ this.labelsVisible=!this.labelsVisible; this._updateLabels(); }
@@ -194,7 +194,7 @@ export class OrbitView extends ModuleBase {
     const p=document.getElementById('vt-prop');
     if(p) p.textContent = this.proportion==='real' ? '比例·真实' : '比例·教学';
     const m=document.getElementById('vt-moon');
-    if(m){ m.textContent = this.moonMode==='schematic' ? '月地·示意' : (this.moonMode==='real' ? '月地·真实' : '月地·隐藏'); m.classList.toggle('off', this.moonMode==='hidden'); }
+    if(m){ m.textContent = this.moonMode==='schematic' ? '月地·示意' : (this.moonMode==='real' ? (this.proportion==='real'?'月地·真实':'月地·半径比') : '月地·隐藏'); m.classList.toggle('off', this.moonMode==='hidden'); }
   }
 
   render(){

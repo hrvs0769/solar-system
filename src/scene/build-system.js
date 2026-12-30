@@ -10,8 +10,14 @@ import { textureStore } from './texture-store.js';
 
 // 就地填充 system：{ scene, root, bodyGroups, sunGroup, starfield, labelObjects }
 export async function buildSystem(system, labelRenderer, tier){
-  // 并行预载所有贴图（避免逐张串行下载卡住启动，公网/手机下提速明显）
-  Promise.all(['sun','mercury','venus','earth','mars','jupiter','saturn','uranus','neptune','moon'].map(id=>textureStore.surface(id).catch(()=>{})));
+  const hint=document.querySelector('#boot-screen .s');
+  textureStore.onProgress=({loaded,total})=>{
+    if(hint) hint.textContent='加载天体贴图 '+loaded+' / '+total;
+  };
+  const sunReady=textureStore.surface('sun');
+  const visuals=new Map([...BODIES.slice(1),LUNA].map(b=>[
+    b.id,createBodyVisual(b,b.radiusKm/KM_PER_AU*b.sizeFactor,tier)
+  ]));
   system.scene = system.scene || new THREE.Scene();
   system.scene.background = new THREE.Color(0x05070d);
   system.root = new THREE.Group(); system.scene.add(system.root);
@@ -20,7 +26,7 @@ export async function buildSystem(system, labelRenderer, tier){
 
   const sunDef = BODIES[0];
   const sunRadius = sunDef.radiusKm/KM_PER_AU*SIZE_FACTOR_SUN;
-  const sunTex = await textureStore.surface('sun');
+  const sunTex = await sunReady;
   const sunGroup = createSun(sunRadius, sunTex);
   sunGroup.userData.body = sunDef; sunGroup.userData.isSun = true;
   system.bodyGroups.set('sun', sunGroup); system.root.add(sunGroup);
@@ -28,14 +34,13 @@ export async function buildSystem(system, labelRenderer, tier){
 
   for(let i=1;i<BODIES.length;i++){
     const b = BODIES[i];
-    const radiusAU = b.radiusKm/KM_PER_AU*b.sizeFactor;
-    const group = await createBodyVisual(b, radiusAU, tier);
+    const group = visuals.get(b.id);
     system.bodyGroups.set(b.id, group); system.root.add(group);
     const orbit = createOrbitLine(b.id, b.color, b.periodDays);
     orbit.userData.bodyId = b.id; system.root.add(orbit);
     system.labelObjects.push(addLabel(group, b.name_zh, b.name_en, b.color));
   }
-  const moonGroup = await createBodyVisual(LUNA, LUNA.radiusKm/KM_PER_AU*LUNA.sizeFactor, tier);
+  const moonGroup = visuals.get('moon');
   system.bodyGroups.set('moon', moonGroup); system.root.add(moonGroup);
   system.labelObjects.push(addLabel(moonGroup,'月球','Moon', LUNA.color));
   system.labelObjects.push(addLabel(sunGroup,'太阳','Sun', sunDef.color));
@@ -51,6 +56,7 @@ export async function buildSystem(system, labelRenderer, tier){
       starCount = t.stars;
       system.root.remove(system.starfield);
       system.starfield.geometry.dispose();
+      system.starfield.material.uniforms.uSprite.value.dispose();
       system.starfield.material.dispose();
       system.starfield = createStarfield(t.stars);
       system.starfield.name = 'starfield';
@@ -58,5 +64,8 @@ export async function buildSystem(system, labelRenderer, tier){
     }
   };
 
+  system.ready=Promise.all([...visuals.values()].map(g=>g.userData.ready)).then(()=>{
+    textureStore.onProgress=null;
+  });
   return system;
 }

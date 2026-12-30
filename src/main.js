@@ -1,3 +1,5 @@
+import { showSizes } from './ui/compare.js';
+import { createSwitcher, startLoop } from './sim/modules.js';
 // 主控：启动、系统场景构建、模块切换、渲染循环、全局交互
 import * as THREE from 'three';
 import './ui/ui.css';
@@ -91,46 +93,28 @@ async function boot(){
   const modules = { 'orbit-view':orbitView, 'moon-phases':moonPhases, 'eclipse':eclipse, 'satellite':satellite };
   const lunarMission = new LunarMission(ctx);
   ctx.lunarMission = lunarMission;
-  let current = modules['orbit-view'];
-  let currentId = 'orbit-view';
-
-  let preModuleRate = clock.rateIndex;   // 进入教学模块前记住倍速，离开时恢复
   // 全景专属 UI（行星菜单/视图工具/比例角标/今晚月相角标）只在全景显示，
   // 否则会遮挡教学模块的图示（遮挡太阳、覆盖日月食事件列表等）
   function setOverviewUI(on){
-    ['planet-menu','view-tools','scale-badge','moon-badge'].forEach(id=>{
+    ['zoom-wrap','btn-reset','planet-menu','view-tools','scale-badge','moon-badge'].forEach(id=>{
       const el = document.getElementById(id); if(el) el.style.display = on ? '' : 'none';
     });
   }
-  function switchModule(id){
-    if(id===currentId) return;
-    if(lunarMission && lunarMission.active) lunarMission.cancel();   // 切模块自动取消奔月任务
-    if(currentId !== 'orbit-view') clock.setRate(preModuleRate);   // 离开模块恢复原倍速
-    if(id !== 'orbit-view') preModuleRate = clock.rateIndex;       // 进入模块前记住
-    current.exit();
-    const ov = document.getElementById('module-overlay'); if(ov) ov.innerHTML='';
+  const switchModule=createSwitcher(ctx,modules,id=>{
     document.getElementById('info-panel')?.classList.remove('open');
     document.body.classList.remove('info-open');
-    current = modules[id]; currentId = id;
-    ctx.currentId = id;
-    current.enter();
     setOverviewUI(id==='orbit-view');
-    bus.emit('module.activated', { moduleId:id });   // 通知顶栏高亮
-  }
+  });
   setOverviewUI(true);
-  ctx.currentId = 'orbit-view';
-  ctx.switchModule = switchModule;
-  // 顶栏标签与模块内“返回全景”等按钮统一通过该事件触发切换
-  bus.on('module.switch', ({ moduleId }) => switchModule(moduleId));
-
   // —— UI ——
   initToast(); initTimeControls(ctx); initZoomSlider(ctx); initPlanetMenu(ctx); initInfoPanel(ctx); initAbout(); initTopbar(ctx);
+  document.getElementById('vt-size').onclick=showSizes;
   initKidMode(ctx); initVoice(); music.initMusic();
   const showHelp = setHelpHandler(ctx);
   document.getElementById('btn-qr')?.addEventListener('click', ()=>openQRModal());
   document.getElementById('btn-bm')?.addEventListener('click', ()=>openBookmarksModal(ctx));
   document.getElementById('btn-almanac')?.addEventListener('click', ()=>openAlmanacModal(ctx));
-  document.getElementById('btn-shot')?.addEventListener('click', ()=>captureScreenshot(renderer, ()=>current.render()));
+  document.getElementById('btn-shot')?.addEventListener('click', ()=>captureScreenshot(renderer, ()=>(lunarMission.active?lunarMission:ctx.current).render()));
   document.getElementById('vt-prop')?.addEventListener('click', ()=>orbitView.toggleProportion());
   document.getElementById('vt-moon')?.addEventListener('click', ()=>orbitView.cycleMoonMode());
   document.getElementById('vt-kepler')?.addEventListener('click', ()=>orbitView.toggleKepler());
@@ -145,6 +129,11 @@ async function boot(){
   window.addEventListener('keydown', (e)=>{
     const tag = e.target.tagName;
     if(tag==='INPUT'||tag==='SELECT'){ if(e.code==='Escape') e.target.blur(); return; }
+    if(lunarMission.active){
+      if(e.code==='Space'){ e.preventDefault(); lunarMission.togglePause(); }
+      if(e.code==='Escape') lunarMission.cancel();
+      return;
+    }
     switch(e.code){
       case 'Space': e.preventDefault(); clock.toggle(); break;
       case 'Minus': clock.rateDown(); break;
@@ -154,18 +143,18 @@ async function boot(){
       case 'KeyH':
         ctx.hiddenUI = !ctx.hiddenUI;
         document.body.classList.toggle('hidden-ui', ctx.hiddenUI);
-        if(currentId==='orbit-view') orbitView._updateLabels();
+        if(ctx.currentId==='orbit-view') orbitView._updateLabels();
         break;
-      case 'KeyL': if(currentId==='orbit-view') orbitView.toggleLabels(); break;
-      case 'KeyR': cameraRig.reset(); break;
+      case 'KeyL': if(ctx.currentId==='orbit-view') orbitView.toggleLabels(); break;
+      case 'KeyR': if(ctx.currentId==='orbit-view') cameraRig.reset(); break;
       case 'F1': e.preventDefault(); showHelp(); break;
       case 'Escape':
         if(document.fullscreenElement) document.exitFullscreen();
         else if(document.querySelector('#modal-layer .modal')) closeModal();
         break;
       default:
-        if(e.code.startsWith('Digit')){ const i=+e.code.slice(5); if(i<FOCUS_INDEX.length){ if(currentId!=='orbit-view') switchModule('orbit-view'); cameraRig.focus(FOCUS_INDEX[i]); bus.emit('body.select',{bodyId:FOCUS_INDEX[i]}); } }
-        else if(e.code==='KeyM'){ if(currentId!=='orbit-view') switchModule('orbit-view'); cameraRig.focus('moon'); bus.emit('body.select',{bodyId:'moon'}); }
+        if(e.code.startsWith('Digit')){ const i=+e.code.slice(5); if(i<FOCUS_INDEX.length){ if(ctx.currentId!=='orbit-view') switchModule('orbit-view'); cameraRig.focus(FOCUS_INDEX[i]); bus.emit('body.select',{bodyId:FOCUS_INDEX[i]}); } }
+        else if(e.code==='KeyM'){ if(ctx.currentId!=='orbit-view') switchModule('orbit-view'); cameraRig.focus('moon'); bus.emit('body.select',{bodyId:'moon'}); }
     }
   });
 
@@ -176,9 +165,6 @@ async function boot(){
   });
 
   // —— 渲染循环（含异常兜底与空闲省电）——
-  let last=performance.now(); let timeElapsed=0;
-  let lastCamStr=''; let lastInteract=performance.now();
-  ['pointerdown','touchstart','wheel','keydown'].forEach(ev=>window.addEventListener(ev, ()=>{ lastInteract=performance.now(); }, {passive:true}));
   let errorShown=false;
   const onLoopError=(err)=>{
     if(errorShown) return; errorShown=true;
@@ -197,40 +183,17 @@ async function boot(){
     document.getElementById('err-copy')?.addEventListener('click',()=>{ navigator.clipboard?.writeText(String(err&&(err.stack||err.message)||err)); });
     document.getElementById('err-reload')?.addEventListener('click',()=>location.reload());
   };
-  const loopBody=(now)=>{
-    const rawDt=(now-last)/1000; const dt = Math.min(rawDt, 0.1); last=now; timeElapsed+=dt;
-    clock.tick(dt);
-    astro.beginFrame(clock.jd);
-    current.update(dt);
-    cameraRig.update(dt);
-    if(lunarMission && lunarMission.active) lunarMission.update(Math.min(rawDt, 0.3));   // 奔月任务（控制相机/对象）
-    quality.sample(dt);
-    // 空闲省电：暂停 + 全景 + 相机静止 + 最近无交互 → 跳过渲染
-    const camStr = camera.matrixWorld.elements.join(',') + '|' + cameraRig.controls.target.toArray().join(',');
-    const idle = !clock.running && currentId==='orbit-view' && !(lunarMission&&lunarMission.active) && camStr===lastCamStr && (now-lastInteract>600);
-    lastCamStr = camStr;
-    if(!idle){
-      if(lunarMission && lunarMission.active) lunarMission.render();   // 奔月电影模块（独立 scene）
-      else current.render();
-    }
-    // 启动画面：显示贴图加载进度（否则等待期像卡死）
-    if(!bootHidden && textureStore.progress){
-      const pr=textureStore.progress(); const el=document.querySelector('#boot-screen .s'); if(el) el.textContent=`已加载 ${pr.loaded}/${pr.total} 张贴图 · 首次使用请稍候…`;
-    }
-    // 第一帧绘制后隐藏启动画面
-    if(!bootHidden && renderer.info.render.calls>0){ bootHidden=true; hideBoot(); }
-  };
-  quality.startAutoSelect();
-  const hideBoot=()=>{ const b=document.getElementById('boot-screen'); if(b) b.style.display='none'; };
-  let bootHidden=false;
-  renderer.setAnimationLoop((now)=>{ try{ loopBody(now); }catch(err){ onLoopError(err); } });
-
+  startLoop(ctx,onLoopError);
+  system.ready.then(()=>{
+    bus.emit('scene.ready');
+    if(textureStore.failed.length) bus.emit('toast',{level:'warn',text:'部分贴图缺失，已使用替代外观'});
+  }).catch(onLoopError);
   bus.on('camera.reset', ()=>{ /* modules may react */ });
   bus.emit('toast', { text:'欢迎！点击星球可查看资料；空格暂停；H 隐藏界面', level:'info' });
   setTimeout(()=>maybeShowGuide(), 1200);   // 首次打开引导
 
   /* 调试暴露（供截图自检读取渲染/场景状态） */
-  window.__SS = { textureProgress: () => textureStore.progress(), THREE, renderer, get scene(){ return system.scene; }, get camera(){ return camera; }, get starfield(){ return system.starfield; }, cameraRig, clock, quality, bus, get orbitView(){ return orbitView; }, moonPhases, eclipse, satellite, lunarMission, music, get currentId(){ return currentId; } };
+  window.__SS = { textureProgress: () => textureStore.progress(), THREE, renderer, get scene(){ return system.scene; }, get camera(){ return camera; }, get starfield(){ return system.starfield; }, cameraRig, clock, quality, bus, get orbitView(){ return orbitView; }, moonPhases, eclipse, satellite, lunarMission, music, get currentId(){ return ctx.currentId; } };
 }
 
 boot().catch(err=>{
